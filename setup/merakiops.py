@@ -9,16 +9,20 @@ Commands (only from ADMIN_ID(s)):
 - /hours       : server uptime
 - /ccache      : ccache size and hit rate (ccache -s)
 - /ccacheclear : wipe the whole ccache (needs /confirm)
+- /build_vos [sync] [cleanall] [cleandevice] : run ci_bot.sh -o in tmux (needs /confirm)
+- /build_stop  : close the build's tmux session (needs /confirm)
 - /shutdown    : power off the VM (needs /confirm)
 - /reboot      : reboot the VM (needs /confirm)
 - /confirm     : confirms the pending action (valid for 30 seconds)
 
-Needs only: python3 + requests   (pip install requests)
+Needs only: python3 + requests + tmux   (pip install requests)
 """
 
 import html
 import json
 import os
+import re
+import shlex
 import shutil
 import subprocess
 import time
@@ -38,6 +42,13 @@ DISK_PATH = os.environ.get("DISK_PATH", "/")        # e.g. /mnt/disks/build
 CCACHE_DIR = os.environ.get("CCACHE_DIR", "")       # the dir your build user's ccache uses
 CONFIRM_WINDOW = 30                                 # seconds to confirm dangerous actions
 BUILD_PROCS = ["soong_ui", "ninja", "soong_build", "repo", "make"]
+
+# /build_vos: runs ci_bot.sh inside a tmux session owned by BUILD_USER
+VOS_DIR = "/home/fox/voltageos"
+VOS_SCRIPT = "ci_bot.sh"
+BUILD_USER = "fox"
+TMUX_SESSION = "vos"
+VOS_FLAGS = {"sync": "-s", "cleanall": "-c", "cleandevice": "--c-d"}
 # ---------------------------------------------------------------
 
 API = f"https://api.telegram.org/bot{BOT_TOKEN}"
@@ -46,7 +57,7 @@ HOME_CHAT = CHAT_ID if CHAT_ID is not None else sorted(ADMIN_IDS)[0]
 HOME_THREAD = TOPIC_ID if CHAT_ID is not None else None
 BOT_USERNAME = ""
 # pending dangerous action, tied to who asked and where
-pending = {"action": None, "ts": 0.0, "user": None, "chat": None}
+pending = {"action": None, "ts": 0.0, "user": None, "chat": None, "flags": None}
 
 
 # ---------- helpers ----------
@@ -104,11 +115,24 @@ def ram_info():
     return f"{(total-avail)/g:.1f} / {total/g:.1f} GB used"
 
 
+def vos_running():
+    """True while `bash ... ci_bot.sh` is running (also catches builds you start by hand)."""
+    pat = r"bash .*" + re.escape(VOS_SCRIPT)
+    return subprocess.run(["pgrep", "-f", pat], capture_output=True).returncode == 0
+
+
 def build_running():
     for p in BUILD_PROCS:
         if subprocess.run(["pgrep", "-x", p], capture_output=True).returncode == 0:
             return p
-    return None
+    return "ci_bot" if vos_running() else None
+
+
+def tmux(*args):
+    """Run tmux as BUILD_USER, so you can `tmux attach -t vos` from your normal login."""
+    cmd = "export TERM=xterm; tmux " + " ".join(shlex.quote(a) for a in args)
+    return subprocess.run(["runuser", "-l", BUILD_USER, "-c", cmd],
+                          capture_output=True, text=True, timeout=30)
 
 
 # ---------- ccache ----------
@@ -150,15 +174,37 @@ def status_report():
     )
 
 
-def ask_confirm(action, label, user, chat, thread):
-    pending.update(action=action, ts=time.time(), user=user, chat=chat)
+def ask_confirm(action, label, user, chat, thread, flags=None):
+    pending.update(action=action, ts=time.time(), user=user, chat=chat, flags=flags)
     b = build_running()
     warn = f"\nA build looks active ({b})!" if b else ""
     send(f"{label}\nSend /confirm within {CONFIRM_WINDOW}s to proceed.{warn}", chat, thread)
 
 
+def vos_request(args, user, chat, thread):
+    """/build_vos [sync] [cleanall] [cleandevice]  ->  bash ci_bot.sh <flags> -o"""
+    bad = [a for a in args if a not in VOS_FLAGS]
+    if bad:
+        send("Unknown option: <code>" + html.escape(" ".join(bad)) + "</code>\n"
+             "Usage: /build_vos [sync] [cleanall] [cleandevice]", chat, thread)
+        return
+    if not os.path.isfile(os.path.join(VOS_DIR, VOS_SCRIPT)):
+        send(f"<code>{VOS_SCRIPT}</code> is not present in <code>{VOS_DIR}</code>", chat, thread)
+        return
+    if vos_running():
+        send("A build is already running.", chat, thread)
+        return
+    names = list(dict.fromkeys(args))              # drop duplicates, keep order
+    if "cleanall" in names and "cleandevice" in names:
+        names.remove("cleandevice")                # cleanall already covers it
+    flags = [VOS_FLAGS[n] for n in names] + ["-o"]  # -o (official) is always added
+    ask_confirm("build", f"Start build?\n<code>bash {VOS_SCRIPT} {' '.join(flags)}</code>",
+                user, chat, thread, flags)
+
+
 def run_pending(chat, thread):
     action = pending["action"]
+    flags = pending["flags"]
     pending["action"] = None
     if action == "shutdown":
         send("Shutting down now. Start it again from the GCP console.", chat, thread)
@@ -172,14 +218,37 @@ def run_pending(chat, thread):
         send("Clearing ccache...", chat, thread)
         ccache_run("-C")
         send(ccache_report(), chat, thread)
+    elif action == "build":
+        if vos_running():                          # re-check, it may have started meanwhile
+            send("A build is already running. Not starting another.", chat, thread)
+            return
+        script = f"bash {VOS_SCRIPT} {' '.join(flags)}; exec bash"
+        tmux("kill-session", "-t", TMUX_SESSION)   # remove an idle leftover session
+        res = tmux("new-session", "-d", "-s", TMUX_SESSION, "-c", VOS_DIR, script)
+        if res.returncode == 0:
+            send(f"Build started in tmux session <code>{TMUX_SESSION}</code>:\n"
+                 f"<code>bash {VOS_SCRIPT} {' '.join(flags)}</code>", chat, thread)
+        else:
+            err = (res.stderr or res.stdout).strip()[:500]
+            send("Could not start the build:\n<pre>" + html.escape(err) + "</pre>", chat, thread)
+    elif action == "buildstop":
+        if tmux("has-session", "-t", TMUX_SESSION).returncode != 0:
+            send(f"No tmux session <code>{TMUX_SESSION}</code> found.", chat, thread)
+            return
+        tmux("kill-session", "-t", TMUX_SESSION)
+        time.sleep(3)
+        b = build_running()
+        send(f"Session closed, but <code>{b}</code> is still running." if b
+             else "Build stopped.", chat, thread)
 
 
-def handle(cmd, user, chat, thread):
+def handle(cmd, args, user, chat, thread):
     cmd = cmd.lower()
     r = (chat, thread)
 
     if cmd in ("/start", "/help"):
-        send("/status /disk /ip /hours /ccache /ccacheclear /shutdown /reboot", *r)
+        send("/status /disk /ip /hours /ccache /ccacheclear /build_vos /build_stop "
+             "/shutdown /reboot", *r)
     elif cmd == "/status":
         send(status_report(), *r)
     elif cmd == "/disk":
@@ -192,6 +261,14 @@ def handle(cmd, user, chat, thread):
         send(ccache_report(), *r)
     elif cmd == "/ccacheclear":
         ask_confirm("ccacheclear", "This wipes the ENTIRE ccache. Next build will be slow.", user, chat, thread)
+    elif cmd == "/build_vos":
+        vos_request(args, user, chat, thread)
+    elif cmd == "/build_stop":
+        if tmux("has-session", "-t", TMUX_SESSION).returncode != 0:
+            send(f"No tmux session <code>{TMUX_SESSION}</code> found.", *r)
+        else:
+            ask_confirm("buildstop", f"Stop the build and close tmux session <code>{TMUX_SESSION}</code>?",
+                        user, chat, thread)
     elif cmd == "/shutdown":
         ask_confirm("shutdown", "Power off the server?", user, chat, thread)
     elif cmd == "/reboot":
@@ -248,10 +325,11 @@ def main():
             text = msg.get("text", "")
             if not text.startswith("/"):
                 continue
-            cmd, _, target = text.split()[0].partition("@")
+            parts = text.split()
+            cmd, _, target = parts[0].partition("@")
             if target and BOT_USERNAME and target.lower() != BOT_USERNAME:
                 continue  # command meant for another bot in the group
-            handle(cmd, msg["from"]["id"], chat, thread)
+            handle(cmd, [a.lower() for a in parts[1:]], msg["from"]["id"], chat, thread)
 
 
 if __name__ == "__main__":
