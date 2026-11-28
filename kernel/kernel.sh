@@ -291,7 +291,7 @@ MY_DIR="$(pwd)"
 # Integrate KernelSU only for the -ksu variant
 if [[ "$VARIANT" == "ksu" ]]; then
     echo -e "$green Integrating KernelSU... $white"
-    KSU_RELEASE_JSON=$(curl -s https://api.github.com/repos/backslashxx/KernelSU/releases/latest)
+    KSU_RELEASE_JSON=$(curl -s https://api.github.com/repos/AzyrRuthless/KernelSU/releases/latest)
     KSU_VERSION=$(jq -r .tag_name <<< "$KSU_RELEASE_JSON")
     KSU_APK_URL=$(jq -r '.assets[] | select(.name | test("\\.apk$"; "i")) | .browser_download_url' <<< "$KSU_RELEASE_JSON" | head -n1)
     KSU_APK_NAME=$(basename "$KSU_APK_URL" 2>/dev/null || true)
@@ -305,7 +305,7 @@ if [[ "$VARIANT" == "ksu" ]]; then
         KSU_APK_NAME=""
     fi
 
-    curl -LSs "https://raw.githubusercontent.com/backslashxx/KernelSU/refs/heads/master/kernel/setup.sh" | bash -s -- "$KSU_VERSION"
+    curl -LSs "https://raw.githubusercontent.com/AzyrRuthless/KernelSU/refs/heads/main/kernel/setup.sh" | bash -s -- "$KSU_VERSION"
 
     # Integrate NoMount
     echo -e "$green Setting up NoMount... $white"
