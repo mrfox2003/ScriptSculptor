@@ -291,18 +291,34 @@ MY_DIR="$(pwd)"
 # Integrate KernelSU only for the -ksu variant
 if [[ "$VARIANT" == "ksu" ]]; then
     echo -e "$green Integrating KernelSU... $white"
-    KSU_RELEASE_JSON=$(curl -s https://api.github.com/repos/AzyrRuthless/KernelSU/releases/latest)
-    KSU_VERSION=$(jq -r .tag_name <<< "$KSU_RELEASE_JSON")
-    KSU_APK_URL=$(jq -r '.assets[] | select(.name | test("\\.apk$"; "i")) | .browser_download_url' <<< "$KSU_RELEASE_JSON" | head -n1)
-    KSU_APK_NAME=$(basename "$KSU_APK_URL" 2>/dev/null || true)
-
-    echo "📌 Fetching KernelSU Tag: $KSU_VERSION"
-    if [[ -n "$KSU_APK_URL" && "$KSU_APK_URL" != "null" ]]; then
-        echo "📱 KernelSU APK found: $KSU_APK_NAME"
+    if ! KSU_RELEASES=$(curl -fsSL 'https://api.github.com/repos/AzyrRuthless/KernelSU/releases?per_page=1'); then
+        echo "⚠️ Could not fetch the latest KernelSU release"
+        if KSU_RELEASE_JSON=$(curl -fsSL 'https://api.github.com/repos/AzyrRuthless/KernelSU/releases/latest') \
+            && KSU_VERSION=$(jq -er '.tag_name // empty' <<< "$KSU_RELEASE_JSON"); then
+            echo "📌 Fetching KernelSU Tag: $KSU_VERSION"
+        else
+            echo "⚠️ Could not determine the latest KernelSU release tag"
+        fi
     else
-        echo "⚠️ No KernelSU APK asset found in latest release"
-        KSU_APK_URL=""
-        KSU_APK_NAME=""
+        if KSU_VERSION=$(jq -er '.[0].tag_name // empty' <<< "$KSU_RELEASES"); then
+            echo "📌 Fetching KernelSU Tag: $KSU_VERSION"
+        else
+            echo "⚠️ Could not determine the latest KernelSU release tag"
+        fi
+
+        if KSU_APK=$(jq -er '
+            .[0] | .tag_name as $tag
+            | first(.assets[]? | select(.state == "uploaded" and (.name | test("\\.apk$"; "i"))))
+            | [$tag, .name, .browser_download_url] | @tsv
+        ' <<< "$KSU_RELEASES"); then
+            IFS=$'\t' read -r KSU_APK_TAG KSU_APK_NAME KSU_APK_URL <<< "$KSU_APK"
+            KSU_VERSION="$KSU_APK_TAG"
+            echo "📱 KernelSU APK found: $KSU_APK_NAME"
+        else
+            echo "⚠️ No KernelSU APK asset found in latest release"
+            KSU_APK_URL=""
+            KSU_APK_NAME=""
+        fi
     fi
 
     curl -LSs "https://raw.githubusercontent.com/AzyrRuthless/KernelSU/refs/heads/main/kernel/setup.sh" | bash -s -- "$KSU_VERSION"
