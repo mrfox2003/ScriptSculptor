@@ -6,7 +6,7 @@
 DEVICE="sweet"
 VARIANT="user"
 CONFIG_OFFICIAL_FLAG="1"
-
+export SOONG_NINJA=ninja
 # Telegram Configuration
 CONFIG_CHATID="" 
 CONFIG_BOT_TOKEN="" 
