@@ -346,6 +346,8 @@ else
     zip_file=$(ls "$OUT"/*$DEVICE*.zip | tail -n -1)
     recovery=$(ls "$OUT"/recovery.img | tail -n -2)
     json_file=$(ls "$OUT"/*$DEVICE*.json | tail -n -1)
+    boot_img=$(ls "$OUT"/boot.img 2>/dev/null | tail -n -1)
+    dtbo_img=$(ls "$OUT"/dtbo.img 2>/dev/null | tail -n -1)
 
     echo -e "$BOLD_GREEN\nStarting to upload the ZIP file now...$RESET\n"
 
@@ -353,6 +355,23 @@ else
     recovery_url=$(upload_file "$recovery")
     zip_file_md5sum=$(md5sum $zip_file | awk '{print $1}')
     zip_file_size=$(ls -sh $zip_file | awk '{print $1}')
+
+    boot_img_url=""
+    dtbo_img_url=""
+
+    if [ -n "$boot_img" ] && [ -f "$boot_img" ]; then
+        echo -e "$BOLD_GREEN\nStarting to upload the boot.img file now...$RESET\n"
+        boot_img_url=$(upload_file "$boot_img")
+    else
+        echo -e "$YELLOW\nboot.img not found in $OUT, skipping.$RESET\n"
+    fi
+
+    if [ -n "$dtbo_img" ] && [ -f "$dtbo_img" ]; then
+        echo -e "$BOLD_GREEN\nStarting to upload the dtbo.img file now...$RESET\n"
+        dtbo_img_url=$(upload_file "$dtbo_img")
+    else
+        echo -e "$YELLOW\ndtbo.img not found in $OUT, skipping.$RESET\n"
+    fi
 
     echo -e "$BOLD_GREEN\nStarting to upload the JSON file now...$RESET\n"
 
@@ -369,6 +388,9 @@ else
 <b>• JSON:</b> $json_file_url
 <b>• DOWNLOAD:</b> $zip_file_url
 <b>• RECOVERY:</b> $recovery_url
+$([ -n "$boot_img_url" ] && echo "<b>• BOOT:</b> $boot_img_url
+")$([ -n "$dtbo_img_url" ] && echo "<b>• DTBO:</b> $dtbo_img_url
+")
 <i>Compilation took $HOURS hours(s) and $MINUTES minutes(s)</i>"
 
     edit_message "$build_finished_message" "$CONFIG_CHATID" "$build_message_id"
