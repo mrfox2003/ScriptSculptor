@@ -143,14 +143,15 @@ tg_post_msg() {
         -d message_thread_id="$TG_TOPIC" \
         -d "disable_web_page_preview=true" \
         -d "parse_mode=html" \
-        -d text="$1"
+        -d text="$1" || true
     else
         curl -s -X POST "$url" \
         -d chat_id="$TG_CHAT" \
         -d "disable_web_page_preview=true" \
         -d "parse_mode=html" \
-        -d text="$1"
+        -d text="$1" || true
     fi
+    return 0
 }
 
 # Function to send document to Telegram
@@ -163,14 +164,15 @@ tg_post_doc() {
         -F message_thread_id="$TG_TOPIC" \
         -F "disable_web_page_preview=true" \
         -F "parse_mode=html" \
-        -F caption="$caption"
+        -F caption="$caption" || true
     else
         curl --progress-bar -F document=@"$1" "$url" \
         -F chat_id="$TG_CHAT"  \
         -F "disable_web_page_preview=true" \
         -F "parse_mode=html" \
-        -F caption="$caption"
+        -F caption="$caption" || true
     fi
+    return 0
 }
 
 tg_post_msg_id() {
@@ -183,37 +185,33 @@ tg_post_msg_id() {
             -d message_thread_id="$TG_TOPIC" \
             -d "disable_web_page_preview=true" \
             -d "parse_mode=html" \
-            -d text="$1")
+            -d text="$1" || true)
     else
         response=$(curl -s -X POST "$url" \
             -d chat_id="$TG_CHAT" \
             -d "disable_web_page_preview=true" \
             -d "parse_mode=html" \
-            -d text="$1")
+            -d text="$1" || true)
     fi
 
-    echo "$response" | jq -r '.result.message_id'
+    echo "${response:-}" | jq -r '.result.message_id // empty' 2>/dev/null || true
+    return 0
 }
 
 tg_edit_msg() {
     local url="https://api.telegram.org/bot$TG_BOT/editMessageText"
 
-    if [[ -n "$TG_TOPIC" ]]; then
-        curl -s -X POST "$url" \
-            -d chat_id="$TG_CHAT" \
-            -d message_thread_id="$TG_TOPIC" \
-            -d message_id="$2" \
-            -d "disable_web_page_preview=true" \
-            -d "parse_mode=html" \
-            -d text="$1" >/dev/null
-    else
-        curl -s -X POST "$url" \
-            -d chat_id="$TG_CHAT" \
-            -d message_id="$2" \
-            -d "disable_web_page_preview=true" \
-            -d "parse_mode=html" \
-            -d text="$1" >/dev/null
-    fi
+    # Telegram API hiccups must never abort the build or post a fake failure.
+    # editMessageText does not support message_thread_id, so it is omitted.
+    # Limit the payload (Telegram caps a message at 4096 chars) to avoid 400s.
+    local text="${1:0:3900}"
+    curl -s -X POST "$url" \
+        -d chat_id="$TG_CHAT" \
+        -d message_id="$2" \
+        -d "disable_web_page_preview=true" \
+        -d "parse_mode=html" \
+        -d text="$text" >/dev/null || true
+    return 0
 }
 
 escape_html() {
@@ -237,6 +235,7 @@ start_progress_watcher() {
     local message_id="$1"
 
     (
+        set +e
         local previous_progress=""
 
         while [[ ! -s "$build_status" ]]; do
@@ -246,7 +245,9 @@ start_progress_watcher() {
             if [[ "$current_progress" != "$previous_progress" ]]; then
                 local progress_message
                 progress_message=$(printf '🟡 | <i>Compiling %s kernel...</i>\n<b>Branch:</b> <code>%s</code> | <b>Dir:</b> <code>%s</code>\n\n<pre>%s</pre>' "$BUILD_LABEL" "$KERNEL_BRANCH" "$KERNEL_DIR" "$(printf '%s\n' "$current_progress" | escape_html)")
-                tg_edit_msg "$progress_message" "$message_id"
+                if [[ -n "$message_id" ]]; then
+                    tg_edit_msg "$progress_message" "$message_id" || true
+                fi
                 previous_progress="$current_progress"
             fi
 
@@ -261,7 +262,8 @@ start_progress_watcher() {
 pin_message() {
     curl -s -X POST "https://api.telegram.org/bot$TG_BOT/pinChatMessage" \
     -d chat_id="$1" \
-    -d message_id="$2"
+    -d message_id="$2" || true
+    return 0
 }
 
 # Initialize Clang
