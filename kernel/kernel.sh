@@ -379,7 +379,7 @@ start_progress_watcher "$build_message_id"
     set +e
     set -o pipefail
 
-    make "$KERNEL_DEFCONFIG" O=out CC="$CC" 2>&1 | tee -a "$build_log"
+    make "$KERNEL_DEFCONFIG" O=out ARCH=arm64 LLVM=1 LLVM_IAS=1 LD=ld.lld CC="$CC" 2>&1 | tee -a "$build_log"
     defconfig_status="${PIPESTATUS[0]}"
 
     if [[ "$defconfig_status" -ne 0 ]]; then
