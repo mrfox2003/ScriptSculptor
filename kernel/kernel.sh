@@ -1,5 +1,5 @@
 #!/bin/bash
-set -Eeuo pipefail
+set -euo pipefail
 #Replace links accordingly
 
 # Parse command-line flags
@@ -482,7 +482,7 @@ else
         -d text="📦 | <b>Package ready</b>%0A<b>Variant:</b> <code>${BUILD_LABEL}</code>%0A<b>Artifact:</b> <code>${zipname}</code>")
 fi
 BUILD_MSG_ID=$(echo "$BUILD_MSG" | jq -r '.result.message_id') 
-pin_message "$TG_CHAT" "$BUILD_MSG_ID"
+pin_message "$TG_CHAT" "$BUILD_MSG_ID" || true
 rm -rf out
 tg_post_doc "${zipname}"
 rm -rf ${zipname}
