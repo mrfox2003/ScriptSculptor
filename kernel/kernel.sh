@@ -268,11 +268,14 @@ pin_message() {
 
 # Initialize Clang
 echo -e "$green Checking for Clang directory... $white"
-if [ -d "$HOME/kernel-compiler/clang" ]; then
-    echo -e "$green Clang directory already exists. Skipping clone. $white"
+if [ -d "$HOME/kernel-compiler/clang/clang-r596125" ]; then
+    echo -e "$green Clang r596125 already exists. Skipping clone. $white"
+elif [ -d "$HOME/kernel-compiler/clang" ]; then
+    echo -e "${red}❌ clang-r596125 is missing.${white}"
+    exit 1
 else
-    echo -e "$green Cloning Clang... $white"
-    git clone -b main --depth=1  https://android.googlesource.com/platform/prebuilts/clang/host/linux-x86 "$HOME"/kernel-compiler/clang
+    echo -e "$green Cloning Clang (android-17.0.0_r1)... $white"
+    git clone -b android-17.0.0_r1 --depth=1 https://android.googlesource.com/platform/prebuilts/clang/host/linux-x86 "$HOME"/kernel-compiler/clang
     echo -e "$green Clang cloned successfully. $white"
 fi
 
@@ -331,8 +334,8 @@ date=$(date +"%Y-%m-%d-%H%M")
 export ARCH=arm64
 export SUBARCH=arm64
 export zipname="MerakiKernel${VARIANT_TAG}-sweet-${date}.zip"
-export PATH="$HOME/kernel-compiler/clang/clang-r547379/bin:$PATH"
-export KBUILD_COMPILER_STRING=$("$HOME"/kernel-compiler/clang/clang-r547379/bin/clang --version | head -n 1 | perl -pe 's/\(http.*?\)//gs' | sed -e 's/  */ /g' -e 's/[[:space:]]*$//')
+export PATH="$HOME/kernel-compiler/clang/clang-r596125/bin:$PATH"
+export KBUILD_COMPILER_STRING=$("$HOME"/kernel-compiler/clang/clang-r596125/bin/clang --version | head -n 1 | perl -pe 's/\(http.*?\)//gs' | sed -e 's/  */ /g' -e 's/[[:space:]]*$//')
 
 # Explicit ccache configuration
 if ! command -v ccache >/dev/null 2>&1; then
