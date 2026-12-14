@@ -1,6 +1,9 @@
 #!/bin/bash
 
 set -e
+export PATH="$HOME/kernel-compiler/clang/clang-r547379/bin:$PATH"
+export LLVM=1
+export LLVM_IAS=1
 
 BASE_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
